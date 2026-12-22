@@ -35,20 +35,18 @@ jobs:
       - name: Check types and code quality
         run: npm run typecheck && npm run lint
 
-      - name: Build project
+      - name: Build static site
         env:
           NEXT_PUBLIC_MAP_EMBED_URL: ${{ vars.NEXT_PUBLIC_MAP_EMBED_URL }}
         run: npm run build
 
-      - name: Package standalone server
+      - name: Verify build output
         run: |
-          mkdir -p .next/standalone/.next
-          cp -r .next/static .next/standalone/.next/static
-          cp -r public .next/standalone/public
-          find .next/standalone -type f -name '.env*' -delete
-          tar -czf release.tar.gz -C .next/standalone .
+          test -f out/index.html
+          test -f out/api/contact.php
+          test -f out/.htaccess
 
-      - name: Configure verified SSH connection and deploy
+      - name: Deploy to OVH Web Hosting via SSH/rsync
         env:
           OVH_HOST: ${{ secrets.OVH_HOST }}
           OVH_USER: ${{ secrets.OVH_USER }}
@@ -62,18 +60,22 @@ jobs:
           : "${OVH_HOST:?Set OVH_HOST}" "${OVH_USER:?Set OVH_USER}"
           : "${OVH_SSH_KEY:?Set OVH_SSH_KEY}" "${OVH_KNOWN_HOSTS:?Set OVH_KNOWN_HOSTS}"
           OVH_PORT="${OVH_PORT:-22}"
-          OVH_REMOTE_DIR="${OVH_REMOTE_DIR:-/srv/otapexe}"
+          OVH_REMOTE_DIR="${OVH_REMOTE_DIR:-/home/otapexd}"
+          OVH_REMOTE_DIR="${OVH_REMOTE_DIR%/}"
           [[ "$OVH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
           [[ "$OVH_USER" =~ ^[a-z_][a-zA-Z0-9_-]*$ ]]
           [[ "$OVH_PORT" =~ ^[0-9]+$ ]] && (( OVH_PORT > 0 && OVH_PORT < 65536 ))
           [[ "$OVH_REMOTE_DIR" =~ ^/[a-zA-Z0-9_/-]+$ ]] && [[ "$OVH_REMOTE_DIR" != / ]] && [[ "$OVH_REMOTE_DIR" != *..* ]]
+          if [[ "$OVH_REMOTE_DIR" == */www ]]; then
+            TARGET_DIR="$OVH_REMOTE_DIR"
+          else
+            TARGET_DIR="$OVH_REMOTE_DIR/www"
+          fi
           install -m 700 -d ~/.ssh
           printf '%s\n' "$OVH_SSH_KEY" > ~/.ssh/ovh_key
           printf '%s\n' "$OVH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/ovh_key ~/.ssh/known_hosts
           trap 'rm -f ~/.ssh/ovh_key' EXIT
-          SSH_OPTIONS=(-i ~/.ssh/ovh_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
-          RELEASE="${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          ssh "${SSH_OPTIONS[@]}" -p "$OVH_PORT" "$OVH_USER@$OVH_HOST" "mkdir -p '$OVH_REMOTE_DIR/incoming' '$OVH_REMOTE_DIR/releases'"
-          scp "${SSH_OPTIONS[@]}" -P "$OVH_PORT" release.tar.gz "$OVH_USER@$OVH_HOST:$OVH_REMOTE_DIR/incoming/$RELEASE.tar.gz"
-          ssh "${SSH_OPTIONS[@]}" -p "$OVH_PORT" "$OVH_USER@$OVH_HOST" "bash -s -- '$OVH_REMOTE_DIR' '$RELEASE'" < deployment/deploy.sh
+          SSH_CMD="ssh -i ~/.ssh/ovh_key -p $OVH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15"
+          $SSH_CMD "$OVH_USER@$OVH_HOST" "mkdir -p '$TARGET_DIR'"
+          rsync -avz --delete --exclude='.ovhconfig' --exclude='.well-known' -e "$SSH_CMD" out/ "$OVH_USER@$OVH_HOST:$TARGET_DIR/"
