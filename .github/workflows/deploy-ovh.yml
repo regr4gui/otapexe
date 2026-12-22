@@ -46,11 +46,14 @@ jobs:
           test -f out/api/contact.php
           test -f out/.htaccess
 
-      - name: Deploy to OVH Web Hosting via SSH/rsync
+      - name: Install SFTP deployment tools
+        run: sudo apt-get update && sudo apt-get install -y lftp sshpass
+
+      - name: Deploy to OVH Web Hosting via SFTP
         env:
           OVH_HOST: ${{ secrets.OVH_HOST }}
           OVH_USER: ${{ secrets.OVH_USER }}
-          OVH_SSH_KEY: ${{ secrets.OVH_SSH_KEY }}
+          OVH_PASSWORD: ${{ secrets.OVH_PASSWORD }}
           OVH_KNOWN_HOSTS: ${{ secrets.OVH_KNOWN_HOSTS }}
           OVH_PORT: ${{ secrets.OVH_PORT }}
           OVH_REMOTE_DIR: ${{ secrets.OVH_REMOTE_DIR }}
@@ -58,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           : "${OVH_HOST:?Set OVH_HOST}" "${OVH_USER:?Set OVH_USER}"
-          : "${OVH_SSH_KEY:?Set OVH_SSH_KEY}" "${OVH_KNOWN_HOSTS:?Set OVH_KNOWN_HOSTS}"
+          : "${OVH_PASSWORD:?Set OVH_PASSWORD}" "${OVH_KNOWN_HOSTS:?Set OVH_KNOWN_HOSTS}"
           OVH_PORT="${OVH_PORT:-22}"
           OVH_REMOTE_DIR="${OVH_REMOTE_DIR:-/home/otapexd}"
           OVH_REMOTE_DIR="${OVH_REMOTE_DIR%/}"
@@ -72,10 +75,16 @@ jobs:
             TARGET_DIR="$OVH_REMOTE_DIR/www"
           fi
           install -m 700 -d ~/.ssh
-          printf '%s\n' "$OVH_SSH_KEY" > ~/.ssh/ovh_key
           printf '%s\n' "$OVH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/ovh_key ~/.ssh/known_hosts
-          trap 'rm -f ~/.ssh/ovh_key' EXIT
-          SSH_CMD="ssh -i ~/.ssh/ovh_key -p $OVH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15"
-          $SSH_CMD "$OVH_USER@$OVH_HOST" "mkdir -p '$TARGET_DIR'"
-          rsync -avz --delete --exclude='.ovhconfig' --exclude='.well-known' -e "$SSH_CMD" out/ "$OVH_USER@$OVH_HOST:$TARGET_DIR/"
+          chmod 600 ~/.ssh/known_hosts
+          export SSHPASS="$OVH_PASSWORD"
+          lftp -e "
+            set cmd:fail-exit yes;
+            set net:max-retries 2;
+            set net:timeout 20;
+            set sftp:connect-program \"sshpass -e ssh -a -x -p $OVH_PORT -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts\";
+            open sftp://$OVH_USER@$OVH_HOST;
+            mkdir -pf $TARGET_DIR;
+            mirror --reverse --delete --verbose --exclude-glob .ovhconfig --exclude-glob .well-known/ out $TARGET_DIR;
+            bye
+          "
