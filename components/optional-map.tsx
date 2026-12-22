@@ -1,0 +1,3 @@
+'use client';
+import { useState } from 'react';
+export function OptionalMap({url}:{url:string}){const [enabled,setEnabled]=useState(false);let valid=false;try{const parsed=new URL(url);valid=parsed.protocol==='https:'&&['www.google.com','maps.google.com'].includes(parsed.hostname)&&parsed.pathname.startsWith('/maps');}catch{}if(!valid)return null;return enabled?<iframe className="optional-map" src={url} title="OTAPEXE service coverage map" loading="lazy" referrerPolicy="no-referrer" allowFullScreen/>:<div className="map-consent"><p>Loading this optional map connects to Google, which may process your IP address and use cookies.</p><button className="button button-small button-outline" onClick={()=>setEnabled(true)}>Load Google map</button></div>;}
