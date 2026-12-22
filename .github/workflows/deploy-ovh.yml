@@ -77,14 +77,20 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$OVH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
+          cat > /tmp/ovh-ssh.sh <<'EOF'
+          #!/usr/bin/env bash
+          exec sshpass -e ssh -a -x -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" "$@"
+          EOF
+          chmod +x /tmp/ovh-ssh.sh
           export SSHPASS="$OVH_PASSWORD"
-          lftp -e "
-            set cmd:fail-exit yes;
-            set net:max-retries 2;
-            set net:timeout 20;
-            set sftp:connect-program \"sshpass -e ssh -a -x -p $OVH_PORT -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts\";
-            open sftp://$OVH_USER@$OVH_HOST;
-            mkdir -pf $TARGET_DIR;
-            mirror --reverse --delete --verbose --exclude-glob .ovhconfig --exclude-glob .well-known/ out $TARGET_DIR;
-            bye
-          "
+          lftp <<EOF
+          set cmd:fail-exit yes
+          set net:max-retries 2
+          set net:timeout 20
+          set sftp:auto-confirm no
+          set sftp:connect-program /tmp/ovh-ssh.sh
+          open -u "$OVH_USER",dummy "sftp://$OVH_HOST:$OVH_PORT"
+          mkdir -pf "$TARGET_DIR"
+          mirror --reverse --delete --verbose --exclude-glob .ovhconfig --exclude-glob .well-known/ out "$TARGET_DIR"
+          bye
+          EOF
